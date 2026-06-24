@@ -2,159 +2,218 @@
 <html>
   <head>
     <meta charset="utf-8">
-    <title>AR Waste Sorting Game</title>
-    <!-- โหลดไลบรารี A-Frame และ AR.js -->
+    <title>AR Trash Drop & Drag Game</title>
     <script src="https://aframe.io/releases/1.3.0/aframe.min.js"></script>
     <script src="https://raw.githack.com/AR-js-org/AR.js/master/aframe/build/aframe-ar.js"></script>
-    <!-- โหลดคอมโพเนนต์สำหรับแสดงข้อความ 2D/UI -->
-    <script src="https://unpkg.com/aframe-environment-component@1.3.1/dist/aframe-environment-component.min.js"></script>
     
     <style>
-      /* หน้าต่างแสดงคะแนนแบบดิบๆ บนหน้าจอมือถือ */
-      #score-board {
+      #ui-container {
         position: fixed;
         top: 20px;
         left: 50%;
         transform: translateX(-50%);
-        background: rgba(0, 0, 0, 0.7);
+        background: rgba(0, 0, 0, 0.85);
         color: white;
-        padding: 10px 20px;
-        font-family: sans-serif;
-        font-size: 20px;
-        border-radius: 10px;
+        padding: 15px 25px;
+        font-family: 'Helvetica Neue', sans-serif;
+        font-size: 18px;
+        border-radius: 12px;
         z-index: 999;
         text-align: center;
         pointer-events: none;
+        box-shadow: 0 4px 10px rgba(0,0,0,0.5);
       }
+      .score { font-size: 24px; font-weight: bold; color: #4CAF50; }
+      .instructions { font-size: 13px; color: #ccc; margin-top: 5px; }
     </style>
   </head>
   
   <body style="margin: 0; overflow: hidden;">
 
-    <!-- ส่วนแสดงคะแนนและคำแนะนำบนหน้าจอ -->
-    <div id="score-board">
-      <div id="score-text">คะแนน: 0</div>
-      <div id="item-text" style="font-size: 14px; color: #FFEB3B; margin-top: 5px;">รอขยะโผล่...</div>
+    <div id="ui-container">
+      <div id="score-text">คะแนน: <span class="score">0</span></div>
+      <div id="item-text" style="color: #FFEB3B; margin: 5px 0;">เตรียมตัว... ขยะกำลังจะหล่นลงมา!</div>
+      <div class="instructions">ใช้นิ้วแตะค้างที่ขยะแล้วลากไปปล่อยที่ถังให้ถูกประเภท</div>
     </div>
     
     <script>
-      // ตัวแปรควบคุมเกม
       let score = 0;
-      let currentTrashType = ''; // 'recycle' หรือ 'general'
+      let currentTrashType = '';
+      let isDragging = false;
+      let draggedElement = null;
       
-      // รายชื่อขยะสุ่ม
       const trashItems = [
         { name: 'ขวดพลาสติก', type: 'recycle', color: '#00BCD4', shape: 'cylinder' },
         { name: 'กระป๋องน้ำอัดลม', type: 'recycle', color: '#8BC34A', shape: 'cylinder' },
-        { name: 'เศษกระดาษ', type: 'recycle', color: '#FFFFFF', shape: 'box' },
-        { name: 'ถุงขนมขบเคี้ยว', type: 'general', color: '#FF9800', shape: 'box' },
-        { name: 'เปลือกกล้วย', type: 'general', color: '#FFEB3B', shape: 'sphere' },
-        { name: 'ทิชชู่ใช้แล้ว', type: 'general', color: '#B0BEC5', shape: 'sphere' }
+        { name: 'ถุงขนมพลาสติก', type: 'general', color: '#FF9800', shape: 'box' },
+        { name: 'เปลือกกล้วย', type: 'general', color: '#FFEB3B', shape: 'sphere' }
       ];
 
-      // ฟังก์ชันสุ่มขยะชิ้นใหม่
-      function spawnNewTrash() {
+      // ฟังก์ชันทำให้ขยะ "ร่วงหล่นลงมาจากข้างบน"
+      function dropNewTrash() {
         const trashEl = document.querySelector('#trash-item');
         const itemText = document.querySelector('#item-text');
-        
         if (!trashEl) return;
 
-        // สุ่มขยะจากลิสต์
         const randomItem = trashItems[Math.floor(Math.random() * trashItems.length)];
         currentTrashType = randomItem.type;
         
-        // อัปเดต UI ข้อความบอกผู้เล่น
         itemText.innerText = `ขยะปัจจุบัน: ${randomItem.name}`;
         
-        // รีเซ็ตตำแหน่งขยะให้อยู่ตรงกลางด้านบนถัง
-        trashEl.setAttribute('position', '0 1.2 0');
+        // รีเซ็ตขยะไปอยู่จุดสูงสุด (ลอยอยู่กลางอากาศด้านบนแผ่นมาร์กเกอร์)
+        trashEl.setAttribute('position', '0 2.5 0'); 
         trashEl.setAttribute('material', 'color', randomItem.color);
         trashEl.setAttribute('visible', 'true');
         
-        // เปลี่ยนรูปทรงตามประเภทขยะ (ใช้ geometry ของ A-Frame)
+        // กำหนดรูปทรง
         trashEl.setAttribute('geometry', {
           primitive: randomItem.shape,
-          height: randomItem.shape === 'cylinder' ? 0.3 : 0.2,
-          radius: 0.1,
-          width: 0.2,
-          depth: 0.2
+          height: randomItem.shape === 'cylinder' ? 0.25 : 0.2,
+          radius: 0.08, width: 0.15, depth: 0.15
+        });
+
+        // อนิเมชั่นจำลองแรงโน้มถ่วง: ร่วงจากความสูง 2.5 ลงมาค้างที่ความสูง 0.8 (ระดับปากถัง)
+        trashEl.removeAttribute('animation__drop');
+        trashEl.setAttribute('animation__drop', {
+          property: 'position',
+          to: '0 0.8 0',
+          dur: 1200,
+          easing: 'easeInQuad'
         });
       }
 
-      // ระบบตรวจจับการจิ้มเลือกถังขยะ
-      AFRAME.registerComponent('bin-click', {
-        schema: { type: {type: 'string'} },
+      // คอมโพเนนต์ดักจับระบบลากวางด้วยนิ้วมือ (Drag and Drop)
+      AFRAME.registerComponent('draggable', {
         init: function () {
-          const binType = this.data.type;
           const el = this.el;
+          const camera = document.querySelector('[camera]');
           
-          el.addEventListener('click', function () {
-            const trashEl = document.querySelector('#trash-item');
+          // เมื่อเอานิ้วจิ้มค้างที่ตัวขยะ
+          el.addEventListener('mousedown', function (evt) {
+            isDragging = true;
+            draggedElement = el;
+            // หยุดอนิเมชั่นร่วงหล่นชั่วคราวขณะลาก
+            el.removeAttribute('animation__drop');
+          });
+
+          // เมื่อขยับนิ้วบนหน้าจอ (เลื่อนขยะไปทางซ้าย-ขวาตามนิ้ว)
+          window.addEventListener('mousemove', function (evt) {
+            if (!isDragging || !draggedElement) return;
             
-            // ถ้าไม่มีขยะให้เก็บ ให้ข้ามไป
-            if (trashEl.getAttribute('visible') === false) return;
+            // คำนวณพิกัดหน้าจอสัมผัสแปลงเป็นมิติในเกม (ซ้าย-ขวา)
+            let mouseX = (evt.clientX / window.innerWidth) * 2 - 1;
+            
+            // จำกัดระยะลากให้อยู่ระหว่างถังซ้ายและขวา (-0.8 ถึง 0.8)
+            let targetX = mouseX * 1.2; 
+            let currentPos = draggedElement.getAttribute('position');
+            
+            // อัปเดตตำแหน่งขยะตามการลากนิ้ว
+            draggedElement.setAttribute('position', `${targetX} ${currentPos.y} ${currentPos.z}`);
+            
+            // เช็คแบบ Real-time ว่าลากไปตรงกับถังไหนหรือยัง
+            checkCollision(targetX);
+          });
 
-            // ตรวจสอบว่าผู้เล่นจิ้มถังถูกประเภทไหม
-            if (binType === currentTrashType) {
-              score += 10;
-              document.querySelector('#score-text').innerText = `คะแนน: ${score} (ถูกต้อง! +10)`;
-              document.querySelector('#score-text').style.color = '#4CAF50';
-            } else {
-              score = Math.max(0, score - 5); // ผิดลบ 5 คะแนน ไม่ให้ติดลบ
-              document.querySelector('#score-text').innerText = `คะแนน: ${score} (ผิดถัง! -5)`;
-              document.querySelector('#score-text').style.color = '#F44336';
+          // เมื่อปล่อยนิ้วมือออกจากจอ
+          window.addEventListener('mouseup', function () {
+            if (isDragging && draggedElement) {
+              isDragging = false;
+              const finalPos = draggedElement.getAttribute('position');
+              
+              // ตรวจสอบผลลัพธ์ตอนปล่อยนิ้ว
+              judgeSorting(finalPos.x);
+              draggedElement = null;
             }
-
-            // ทำอนิเมชั่นขยะซ่อนตัว (ฟิลเหมือนตกลงถัง)
-            trashEl.setAttribute('visible', 'false');
-
-            // รอ 1.5 วินาทีแล้วสุ่มชิ้นใหม่ขึ้นมา
-            setTimeout(spawnNewTrash, 1500);
           });
         }
       });
 
-      // สตาร์ทเกมเมื่อโหลดเสร็จและตรวจเจอ Marker ครั้งแรก
+      // ฟังก์ชันตรวจเช็คว่าลากขยะไปตรงถังไหน
+      function checkCollision(x) {
+        const scoreText = document.querySelector('#score-text');
+        // ถ้าลากไปทางซ้าย (ถังรีไซเคิล)
+        if (x < -0.2) {
+          document.querySelector('#bin-recycle').setAttribute('material', 'opacity', '0.7');
+        } 
+        // ถ้าลากไปทางขวา (ถังทั่วไป)
+        else if (x > 0.2) {
+          document.querySelector('#bin-general').setAttribute('material', 'opacity', '0.7');
+        } else {
+          // รีเซ็ตความโปร่งแสงถังขยะเมื่อลากอยู่ตรงกลาง
+          document.querySelector('#bin-recycle').setAttribute('material', 'opacity', '1');
+          document.querySelector('#bin-general').setAttribute('material', 'opacity', '1');
+        }
+      }
+
+      // ฟังก์ชันตัดสินคะแนนเมื่อปล่อยนิ้ว
+      function judgeSorting(x) {
+        const trashEl = document.querySelector('#trash-item');
+        const scoreNumEl = document.querySelector('.score');
+        let chosenBin = '';
+
+        if (x < -0.2) chosenBin = 'recycle';
+        else if (x > 0.2) chosenBin = 'general';
+
+        // รีเซ็ตแสงถัง
+        document.querySelector('#bin-recycle').setAttribute('material', 'opacity', '1');
+        document.querySelector('#bin-general').setAttribute('material', 'opacity', '1');
+
+        if (chosenBin === '') {
+          // ปล่อยตรงกลาง ให้ร่วงลงพื้นเปล่าๆ แล้วเริ่มใหม่
+          trashEl.setAttribute('animation__drop', { property: 'position', to: `${x} 0 0`, dur: 300 });
+          setTimeout(dropNewTrash, 1000);
+          return;
+        }
+
+        // อนิเมชั่นขยะร่วงลงไปในถัง (แกน Y ลดลง)
+        trashEl.setAttribute('animation__sink', {
+          property: 'position',
+          to: `${x} 0.1 0`,
+          dur: 300
+        });
+
+        setTimeout(() => {
+          trashEl.setAttribute('visible', 'false');
+          trashEl.removeAttribute('animation__sink');
+
+          if (chosenBin === currentTrashType) {
+            score += 10;
+            scoreNumEl.innerText = score;
+            document.querySelector('#item-text').innerText = "ถูกต้อง! เก่งมาก 👍";
+          } else {
+            score = Math.max(0, score - 5);
+            scoreNumEl.innerText = score;
+            document.querySelector('#item-text').innerText = "ผิดถังแล้ว! เกือบดีแล้ว ❌";
+          }
+          
+          // รอ 1.5 วินาที แล้วทิ้งขยะชิ้นต่อไปลงมา
+          setTimeout(dropNewTrash, 1500);
+        }, 300);
+      }
+
+      // เริ่มเกมเมื่อโหลดหน้าเว็บเสร็จ
       window.addEventListener('load', () => {
-        setTimeout(spawnNewTrash, 3000);
+        setTimeout(dropNewTrash, 2000);
       });
     </script>
 
-    <!-- สร้าง Scene ของ AR เปิดระบบคลิกด้วยเมาส์/นิ้วสัมผัส -->
     <a-scene embedded arjs="sourceType: webcam; debugUIEnabled: false;" cursor="rayOrigin: mouse">
       
-      <!-- ตรวจจับด้วย Hiro Marker -->
       <a-marker preset="hiro">
         
-        <!-- ถังขยะรีไซเคิล (สีน้ำเงิน - ด้านซ้าย) -->
-        <a-cylinder bin-click="type: recycle" 
-                    position="-0.5 0.3 0" 
-                    radius="0.2" 
-                    height="0.6" 
-                    color="#1E88E5">
-          <!-- ข้อความบนถัง -->
+        <a-cylinder id="bin-recycle" position="-0.5 0.3 0" radius="0.25" height="0.6" color="#1E88E5">
           <a-text value="RECYCLE" position="0 0.4 0" align="center" scale="0.6 0.6 0.6" color="#FFFFFF"></a-text>
         </a-cylinder>
 
-        <!-- ถังขยะทั่วไป (สีแดง - ด้านขวา) -->
-        <a-cylinder bin-click="type: general" 
-                    position="0.5 0.3 0" 
-                    radius="0.2" 
-                    height="0.6" 
-                    color="#E53935">
-          <!-- ข้อความบนถัง -->
+        <a-cylinder id="bin-general" position="0.5 0.3 0" radius="0.25" height="0.6" color="#E53935">
           <a-text value="GENERAL" position="0 0.4 0" align="center" scale="0.6 0.6 0.6" color="#FFFFFF"></a-text>
         </a-cylinder>
 
-        <!-- ตัวขยะที่จะสุ่มโผล่ขึ้นมาลอยอยู่ตรงกลาง -->
-        <a-entity id="trash-item" 
-                  position="0 1.2 0" 
-                  animation="property: rotation; to: 0 360 360; loop: true; dur: 4000">
+        <a-entity id="trash-item" draggable position="0 2.5 0" visible="false">
         </a-entity>
 
       </a-marker>
 
-      <!-- กล้อง AR -->
       <a-entity camera></a-entity>
       
     </a-scene>
